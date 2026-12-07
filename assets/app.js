@@ -352,7 +352,7 @@
     const player = $('#player');
     const ui = {
       vinyl: $('#vinyl'), disc: $('#disc'), sleeve: $('#sleeve'), sWaves: $('#sleeveWaves'),
-      sNum: $('#slvNum'), sTitle: $('#slvTitle'), sArtist: $('#slvArtist'), rNum: $('#recNum'), deckTip: $('#deckTip'),
+      sNum: $('#slvNum'), sTitle: $('#slvTitle'), sArtist: $('#slvArtist'), sCover: $('#slvCover'), rNum: $('#recNum'), deckTip: $('#deckTip'),
       title: $('#npTitle'), artist: $('#npArtist'),
       seek: $('#seek'), fill: $('#seekFill'), knob: $('#seekKnob'), tip: $('#seekTip'),
       cur: $('#tCur'), left: $('#tLeft'),
@@ -461,6 +461,24 @@
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
     }
     const THEMES = ['t-cream', 't-navy', 't-gold'];
+    const covers = new Map();
+    function loadCover(i) {
+      const t = tracks[i];
+      if (!t || !t.cover) return Promise.resolve(null);
+      if (!covers.has(i)) {
+        covers.set(i, fetchDecrypt(key, t.cover)
+          .then((buf) => URL.createObjectURL(new Blob([buf], { type: t.coverType || 'image/jpeg' })))
+          .catch(() => { covers.delete(i); return null; }));
+      }
+      return covers.get(i);
+    }
+    function setArtwork(t, url) {
+      if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: t.title, artist: t.note || '', album: 'Today\'s songs',
+        artwork: url ? [{ src: url, sizes: '512x512', type: t.coverType || 'image/jpeg' }] : [],
+      });
+    }
     function paintMeta(animate) {
       const t = tracks[cur];
       const num = String(cur + 1).padStart(2, '0');
@@ -473,6 +491,16 @@
         ui.rNum.textContent = num;
         ui.sTitle.textContent = t.title;
         ui.sArtist.textContent = t.note || '';
+        ui.sleeve.classList.remove('has-cover');
+        ui.sCover.removeAttribute('src');
+        const at = cur;
+        loadCover(at).then((url) => {
+          if (cur !== at) return;
+          setArtwork(t, url);
+          if (!url) return;
+          ui.sCover.onload = () => { if (cur === at) ui.sleeve.classList.add('has-cover'); };
+          ui.sCover.src = url;
+        });
       };
       if (animate) {
         ui.sleeve.classList.remove('swap');
@@ -643,7 +671,7 @@
       player.hidden = false;
       if (animate) player.classList.add('enter');
       select(step(-1, 1), false);
-      tracks.forEach((t, i) => { if (t.src) load(i).catch(() => {}); });
+      tracks.forEach((t, i) => { loadCover(i); if (t.src) load(i).catch(() => {}); });
     };
   }
 

@@ -97,6 +97,21 @@ if (cmd === 'build') {
     } else {
       t.src = null;
     }
+    // Album cover: private/covers/<n>.jpg|png|webp -> data/cover-<n>.bin (shown on the record sleeve).
+    t.cover = null;
+    for (const [ext, type] of [['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp']]) {
+      const file = join(priv, 'covers', `${i + 1}.${ext}`);
+      if (!existsSync(file)) continue;
+      const rel = `data/cover-${i + 1}.bin`;
+      const img = readFileSync(file);
+      let same = false;
+      try { same = existsSync(join(root, rel)) && decrypt(readFileSync(join(root, rel))).equals(img); } catch { /* re-encrypt */ }
+      if (same) console.log(`  kept ${rel} (unchanged)`);
+      else out(rel, encrypt(img));
+      t.cover = rel;
+      t.coverType = type;
+      break;
+    }
   });
 
   const cardsFile = join(priv, 'cards.json');
@@ -118,14 +133,20 @@ if (cmd === 'build') {
     else out(rel, encrypt(img));
   }
   stampAssets();
-  console.log(`Built ${questions.length} questions, ${cards.length} cards, ${tracks.filter((t) => t.src).length}/${tracks.length} tracks with audio.`);
+  console.log(`Built ${questions.length} questions, ${cards.length} cards, ${tracks.filter((t) => t.src).length}/${tracks.length} tracks with audio, ${tracks.filter((t) => t.cover).length} covers.`);
 } else if (cmd === 'unpack') {
   mkdirSync(join(priv, 'audio'), { recursive: true });
   const content = JSON.parse(decrypt(readFileSync(join(root, 'data/content.bin'))).toString('utf8'));
   writeFileSync(join(priv, 'questions.txt'),
     '# Format: question | correct answer | wrong | wrong | wrong\n' +
     content.questions.map((q) => (Array.isArray(q) ? q.join(' | ') : `[reveal] ${q.q.join(' | ')}`)).join('\n') + '\n');
-  writeFileSync(join(priv, 'tracks.json'), JSON.stringify(content.tracks.map((t) => ({ ...t, src: null })), null, 2) + '\n');
+  writeFileSync(join(priv, 'tracks.json'), JSON.stringify(content.tracks.map((t) => ({ ...t, src: null, cover: null, coverType: undefined })), null, 2) + '\n');
+  content.tracks.forEach((t, i) => {
+    if (!t.cover || !existsSync(join(root, t.cover))) return;
+    mkdirSync(join(priv, 'covers'), { recursive: true });
+    const ext = { 'image/png': 'png', 'image/webp': 'webp' }[t.coverType] || 'jpg';
+    writeFileSync(join(priv, 'covers', `${i + 1}.${ext}`), decrypt(readFileSync(join(root, t.cover))));
+  });
   writeFileSync(join(priv, 'cards.json'), JSON.stringify({ title: content.cardsTitle || '', cards: content.cards || [] }, null, 2) + '\n');
   writeFileSync(join(priv, 'card-front.png'), decrypt(readFileSync(join(root, 'data/card.bin'))));
   if (existsSync(join(root, 'data/wish.bin'))) writeFileSync(join(priv, 'wish-front.png'), decrypt(readFileSync(join(root, 'data/wish.bin'))));
