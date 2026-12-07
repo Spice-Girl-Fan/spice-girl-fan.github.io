@@ -2,7 +2,7 @@
   'use strict';
 
   // Day 1 of the daily question cycle (local date; month is 0-based).
-  const START = [2026, 10, 23];
+  const START = [2026, 11, 10]; // Day 1 = 10 December 2026
 
   const $ = (s) => document.querySelector(s);
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -61,7 +61,7 @@
   function today() {
     const d = new Date();
     const n = dayNumber(d.getFullYear(), d.getMonth(), d.getDate());
-    return { date: d, n, index: n - dayNumber(...START), iso: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` };
+    return { date: d, n, index: Math.max(0, n - dayNumber(...START)), iso: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` };
   }
 
   // One question per day, in the order of the bank (Day 1 = START). After the
@@ -281,7 +281,7 @@
         if (opt === q.correct) return win(b);
         if (q.reveal) {
           // One go only: the pick flashes red, then the real answer appears
-          // already marked correct, and the songs unlock.
+          // already marked correct.
           if (revealed) return;
           revealed = true;
           box.querySelectorAll('.opt').forEach((o) => { o.disabled = true; if (o !== b) o.classList.add('dim'); });
@@ -655,9 +655,10 @@
     return function unlock(animate) {
       $('#lockPill').classList.add('open');
       $('#lockText').textContent = 'Unlocked';
+      $('#lockPill').hidden = true;
       $('#lockPill svg').innerHTML = '<path d="M7 10V7a5 5 0 0 1 9.6-2"/><rect x="4.5" y="10" width="15" height="11" rx="2"/>';
       const ready = tracks.some((t) => t.src);
-      $('#trackHint').textContent = ready ? 'Enjoy. Come back tomorrow for a new question.' : 'Unlocked. The songs will appear here soon.';
+      $('#trackHint').textContent = ready ? 'Tap a sleeve and enjoy.' : 'The songs will appear here soon.';
       rows.forEach((r, i) => {
         r.li.classList.remove('locked');
         r.btn.disabled = !playable(i);
@@ -997,13 +998,12 @@
     $('#dayText').textContent = day.index >= 0 ? `Day ${day.index + 1}` : '';
 
     const unlock = renderTracks(content, key);
-    const solved = renderQuiz(content, day, (fresh) => {
+    renderQuiz(content, day, (fresh) => {
       if (fresh) updateStreak(day);
       showStreak(day);
-      unlock(fresh);
     });
     showStreak(day);
-    if (solved) unlock(false);
+    unlock(false); // the songs are always available; the question is just for fun
     startCountdown(day);
     const cards = content.cards || [];
     if (cards.length) setupViews(renderCards(cards, wishUrl, content.cardsTitle));
