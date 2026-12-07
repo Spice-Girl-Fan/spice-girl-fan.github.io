@@ -339,7 +339,6 @@
 
   /* ---------------- Tracks & player ---------------- */
 
-  const ICON_LOCK = '<svg class="lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="4.5" y="10" width="15" height="11" rx="2"/></svg>';
   const fmt = (s) => {
     s = Math.max(0, Math.floor(isFinite(s) ? s : 0));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -348,75 +347,123 @@
 
   function renderTracks(content, key) {
     const tracks = content.tracks;
-    const list = $('#tracklist');
-    const player = $('#player');
+    const stack = $('#stack');
+    const panel = $('#panel');
     const ui = {
-      vinyl: $('#vinyl'), disc: $('#disc'), sleeve: $('#sleeve'), sWaves: $('#sleeveWaves'),
-      sNum: $('#slvNum'), sTitle: $('#slvTitle'), sArtist: $('#slvArtist'), sCover: $('#slvCover'), rNum: $('#recNum'), deckTip: $('#deckTip'),
       title: $('#npTitle'), artist: $('#npArtist'),
       seek: $('#seek'), fill: $('#seekFill'), knob: $('#seekKnob'), tip: $('#seekTip'),
       cur: $('#tCur'), left: $('#tLeft'),
-      play: $('#bPlay'), prev: $('#bPrev'), next: $('#bNext'), back: $('#bBack'), fwd: $('#bFwd'),
+      play: $('#bPlay'), back: $('#bBack'), fwd: $('#bFwd'),
     };
     const audio = new Audio();
     audio.preload = 'auto';
     const urls = new Map();
     const loading = new Map();
+    const covers = new Map();
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const THEMES = ['t-cream', 't-navy', 't-gold'];
     let cur = -1;
     let dragging = false;
     let raf = 0;
-    let started = false; // the record is out of its sleeve once the current song has started
 
-    /* --- the record: slides out, spins up when playing, slows to a stop on pause --- */
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const spin = ui.disc.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 1800, iterations: Infinity });
-    spin.pause();
-    let rampRaf = 0;
-    function spinTo(target) {
-      cancelAnimationFrame(rampRaf);
+    const playable = (i) => i >= 0 && i < tracks.length && !!tracks[i].src;
+    const step = (from, dir) => { for (let i = from + dir; i >= 0 && i < tracks.length; i += dir) if (playable(i)) return i; return -1; };
+    const duration = () => (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (tracks[cur] && tracks[cur].duration) || 0);
+
+    function loadCover(i) {
+      const t = tracks[i];
+      if (!t || !t.cover) return Promise.resolve(null);
+      if (!covers.has(i)) {
+        covers.set(i, fetchDecrypt(key, t.cover)
+          .then((buf) => URL.createObjectURL(new Blob([buf], { type: t.coverType || 'image/jpeg' })))
+          .catch(() => { covers.delete(i); return null; }));
+      }
+      return covers.get(i);
+    }
+
+    /* --- one row per song: the record behind its cover --- */
+    const rows = tracks.map((t, i) => {
+      const num = String(i + 1).padStart(2, '0');
+      const theme = THEMES[i % THEMES.length];
+      const row = document.createElement('div');
+      row.className = 'disc-row';
+      row.innerHTML = `
+        <div class="unit">
+          <span class="record" aria-hidden="true">
+            <span class="disc"><span class="rlabel"><span class="rl-side">Side A</span><span class="rl-num">${num}</span><span class="rl-rpm">33⅓</span></span></span>
+            <i class="shine"></i>
+          </span>
+          <button class="cover" type="button">
+            <span class="sleeve ${theme}">
+              <span class="s-waves waves"></span>
+              <i class="s-frame"></i>
+              <span class="s-top"><i class="bar"></i><span class="s-num">${num}</span></span>
+              <span class="s-title"></span>
+              <span class="s-artist"></span>
+              <img class="s-cover" alt="" draggable="false">
+            </span>
+          </button>
+        </div>`;
+      row.querySelector('.s-title').textContent = t.title;
+      row.querySelector('.s-artist').textContent = t.note || '';
+      row.querySelector('.s-waves').innerHTML = waveSVG(theme === 't-navy' ? 'bg' : 'card');
+      const btn = row.querySelector('.cover');
+      btn.setAttribute('aria-label', `${t.title}${t.note ? `, ${t.note}` : ''}`);
+      btn.disabled = !playable(i);
+      const sleeve = row.querySelector('.sleeve');
+      const img = row.querySelector('.s-cover');
+      loadCover(i).then((url) => {
+        if (!url) return;
+        img.onload = () => sleeve.classList.add('has-cover');
+        img.src = url;
+      });
+      const disc = row.querySelector('.disc');
+      const spin = disc.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 1800, iterations: Infinity });
+      spin.pause();
+      stack.appendChild(row);
+      return { row, btn, spin, ramp: 0 };
+    });
+
+    /* --- the record spins up when playing and slows to a stop on pause --- */
+    function spinTo(r, target) {
+      cancelAnimationFrame(r.ramp);
       if (still) return;
-      if (target > 0 && spin.playState !== 'running') { spin.playbackRate = Math.max(spin.playbackRate, 0.05); spin.play(); }
+      const { spin } = r;
+      if (target > 0 && spin.playState !== 'running') { spin.playbackRate = 0.05; spin.play(); }
       const from = spin.playState === 'running' ? spin.playbackRate : 0;
       const t0 = performance.now();
       const ms = target > 0 ? 700 : 1100;
       const tick = (now) => {
         const k = Math.min(1, (now - t0) / ms);
-        const e = 1 - Math.pow(1 - k, 2);
-        spin.playbackRate = Math.max(0.0001, from + (target - from) * e);
-        if (k < 1) rampRaf = requestAnimationFrame(tick);
+        spin.playbackRate = Math.max(0.0001, from + (target - from) * (1 - (1 - k) * (1 - k)));
+        if (k < 1) r.ramp = requestAnimationFrame(tick);
         else if (target === 0) spin.pause();
       };
-      rampRaf = requestAnimationFrame(tick);
-    }
-    let outTimer = 0;
-    let inAt = 0;
-    function setOut(on) {
-      clearTimeout(outTimer);
-      if (on === ui.vinyl.classList.contains('out')) return;
-      if (!on) { ui.vinyl.classList.remove('out'); inAt = performance.now(); return; }
-      // Let a record that just went back in finish sliding before the next one comes out.
-      outTimer = setTimeout(() => ui.vinyl.classList.add('out'), Math.max(0, 650 - (performance.now() - inAt)));
+      r.ramp = requestAnimationFrame(tick);
     }
 
-    const rows = tracks.map((t, i) => {
-      const li = document.createElement('li');
-      li.className = 'track locked';
-      li.innerHTML = `
-        <button class="row" type="button" disabled>
-          <span class="r-num"><span class="n">${String(i + 1).padStart(2, '0')}</span><span class="eq"><i></i><i></i><i></i><i></i></span>${ICON_LOCK}</span>
-          <span class="r-meta"><span class="r-title"></span><span class="r-artist"></span></span>
-          <span class="r-dur"></span>
-        </button>`;
-      li.querySelector('.r-title').textContent = t.title;
-      li.querySelector('.r-artist').textContent = t.note || '';
-      li.querySelector('.r-dur').innerHTML = t.src ? (t.duration ? fmt(t.duration) : '') : '<span class="tag">Soon</span>';
-      list.appendChild(li);
-      return { li, btn: li.querySelector('.row') };
-    });
-
-    const playable = (i) => i >= 0 && i < tracks.length && !!tracks[i].src;
-    const step = (from, dir) => { for (let i = from + dir; i >= 0 && i < tracks.length; i += dir) if (playable(i)) return i; return -1; };
-    const duration = () => (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (tracks[cur] && tracks[cur].duration) || 0);
+    /* --- open / close a row --- */
+    let openRow = -1;
+    function open(i) {
+      if (openRow === i) return;
+      close();
+      const r = rows[i];
+      r.row.appendChild(panel); // move the controls next to this record first...
+      void panel.offsetWidth;    // ...so they slide in rather than appear
+      r.row.classList.add('open');
+      stack.classList.add('has-open');
+      openRow = i;
+      const b = r.row.getBoundingClientRect();
+      if (b.top < 60 || b.bottom > innerHeight - 110) r.row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+    }
+    function close() {
+      if (openRow < 0) return;
+      const r = rows[openRow];
+      r.row.classList.remove('open');
+      spinTo(r, 0);
+      stack.classList.remove('has-open');
+      openRow = -1;
+    }
 
     function load(i) {
       if (urls.has(i)) return Promise.resolve(urls.get(i));
@@ -445,74 +492,24 @@
     let wasPlaying = false;
     function paintState() {
       const playing = !audio.paused && !audio.ended;
-      player.classList.toggle('is-playing', playing);
-      ui.vinyl.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-      setOut(started);
-      if (playing !== wasPlaying) { spinTo(playing ? 1 : 0); wasPlaying = playing; }
-      if (started) ui.deckTip.classList.add('gone');
+      panel.classList.toggle('is-playing', playing);
       document.body.classList.toggle('music-on', playing);
       ui.play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-      rows.forEach((r, i) => {
-        r.btn.classList.toggle('active', i === cur);
-        r.btn.classList.toggle('playing', i === cur && playing);
-      });
-      ui.prev.disabled = cur < 0;
-      ui.next.disabled = step(cur, 1) < 0;
+      if (cur >= 0 && playing !== wasPlaying) { spinTo(rows[cur], playing ? 1 : 0); wasPlaying = playing; }
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
     }
-    const THEMES = ['t-cream', 't-navy', 't-gold'];
-    const covers = new Map();
-    function loadCover(i) {
-      const t = tracks[i];
-      if (!t || !t.cover) return Promise.resolve(null);
-      if (!covers.has(i)) {
-        covers.set(i, fetchDecrypt(key, t.cover)
-          .then((buf) => URL.createObjectURL(new Blob([buf], { type: t.coverType || 'image/jpeg' })))
-          .catch(() => { covers.delete(i); return null; }));
-      }
-      return covers.get(i);
-    }
-    function setArtwork(t, url) {
+    function paintMeta() {
+      const t = tracks[cur];
+      ui.title.textContent = t.title;
+      ui.artist.textContent = t.note || '';
       if (!('mediaSession' in navigator) || !window.MediaMetadata) return;
-      navigator.mediaSession.metadata = new MediaMetadata({
+      const meta = (url) => new MediaMetadata({
         title: t.title, artist: t.note || '', album: 'Today\'s songs',
         artwork: url ? [{ src: url, sizes: '512x512', type: t.coverType || 'image/jpeg' }] : [],
       });
-    }
-    function paintMeta(animate) {
-      const t = tracks[cur];
-      const num = String(cur + 1).padStart(2, '0');
-      const theme = THEMES[cur % THEMES.length];
-      const paintSleeve = () => {
-        ui.sleeve.classList.remove(...THEMES);
-        ui.sleeve.classList.add(theme);
-        ui.sWaves.innerHTML = waveSVG(theme === 't-navy' ? 'bg' : 'card');
-        ui.sNum.textContent = num;
-        ui.rNum.textContent = num;
-        ui.sTitle.textContent = t.title;
-        ui.sArtist.textContent = t.note || '';
-        ui.sleeve.classList.remove('has-cover');
-        ui.sCover.removeAttribute('src');
-        const at = cur;
-        loadCover(at).then((url) => {
-          if (cur !== at) return;
-          setArtwork(t, url);
-          if (!url) return;
-          ui.sCover.onload = () => { if (cur === at) ui.sleeve.classList.add('has-cover'); };
-          ui.sCover.src = url;
-        });
-      };
-      if (animate) {
-        ui.sleeve.classList.remove('swap');
-        void ui.sleeve.offsetWidth;
-        ui.sleeve.classList.add('swap');
-        setTimeout(() => { if (tracks[cur] === t) paintSleeve(); }, 190);
-      } else paintSleeve();
-      ui.title.textContent = t.title;
-      ui.artist.textContent = t.note || '';
-      if ('mediaSession' in navigator && window.MediaMetadata) {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.note || '', album: 'Today\'s songs' });
-      }
+      navigator.mediaSession.metadata = meta(null);
+      const at = cur;
+      loadCover(at).then((url) => { if (url && cur === at) navigator.mediaSession.metadata = meta(url); });
     }
     function syncPosition() {
       if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
@@ -533,27 +530,26 @@
     }
     function select(i, autoplay) {
       if (!playable(i)) return;
+      open(i);
       if (i === cur && audio.src) {
-        audio.currentTime = 0;
         if (autoplay) audio.play().catch(() => {});
         return;
       }
       audio.pause();
-      const swapping = cur >= 0;
+      if (cur >= 0) { spinTo(rows[cur], 0); wasPlaying = false; }
       cur = i;
-      started = false;
-      paintMeta(swapping);
+      paintMeta();
       paintState();
       paintProgress(0);
       if (urls.has(i)) {
         start(autoplay); // synchronous, so mobile browsers keep the tap as permission to play
       } else {
-        player.classList.add('busy');
+        panel.classList.add('busy');
         load(i).then(() => {
-          player.classList.remove('busy');
+          panel.classList.remove('busy');
           if (cur === i) start(autoplay);
         }).catch(() => {
-          player.classList.remove('busy');
+          panel.classList.remove('busy');
           ui.artist.textContent = 'Could not load this song. Try again.';
         });
       }
@@ -563,7 +559,7 @@
     function toggle() {
       if (cur < 0) return select(step(-1, 1), true);
       if (!audio.src) return;
-      if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+      if (audio.paused) { open(cur); audio.play().catch(() => {}); } else audio.pause();
     }
     function seekTo(t) {
       if (!audio.src) return;
@@ -587,23 +583,21 @@
     }
 
     /* --- events --- */
+    // Tap a cover: out comes the record and it plays. Tap the open one again: it goes back in.
+    rows.forEach((r, i) => r.btn.addEventListener('click', () => {
+      if (i === openRow) { audio.pause(); close(); } else select(i, true);
+    }));
     ui.play.addEventListener('click', toggle);
-    ui.vinyl.addEventListener('click', toggle);
-    ui.prev.addEventListener('click', prev);
-    ui.next.addEventListener('click', next);
     ui.back.addEventListener('click', () => skip(-10, ui.back, 'nudge-back'));
     ui.fwd.addEventListener('click', () => skip(10, ui.fwd, 'nudge-fwd'));
-    rows.forEach((r, i) => r.btn.addEventListener('click', () => {
-      if (i === cur) toggle(); else select(i, true);
-    }));
 
-    audio.addEventListener('play', () => { started = true; paintState(); if (!raf) loop(); syncPosition(); });
+    audio.addEventListener('play', () => { if (cur >= 0) open(cur); paintState(); if (!raf) loop(); syncPosition(); });
     audio.addEventListener('pause', paintState);
     audio.addEventListener('loadedmetadata', () => { paintProgress(); syncPosition(); });
     audio.addEventListener('ended', () => {
       const n = step(cur, 1);
       if (n >= 0) select(n, true);
-      else { audio.currentTime = 0; started = false; paintProgress(0); paintState(); }
+      else { audio.currentTime = 0; paintProgress(0); paintState(); close(); }
     });
 
     // Drag or tap anywhere on the bar to move through the song.
@@ -643,7 +637,7 @@
     if ('mediaSession' in navigator) {
       const ms = navigator.mediaSession;
       const on = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported */ } };
-      on('play', () => audio.play());
+      on('play', () => { if (cur >= 0) open(cur); audio.play(); });
       on('pause', () => audio.pause());
       on('previoustrack', prev);
       on('nexttrack', next);
@@ -652,27 +646,10 @@
       on('seekto', (d) => seekTo(d.seekTime));
     }
 
-    return function unlock(animate) {
-      $('#lockPill').classList.add('open');
-      $('#lockText').textContent = 'Unlocked';
-      $('#lockPill').hidden = true;
-      $('#lockPill svg').innerHTML = '<path d="M7 10V7a5 5 0 0 1 9.6-2"/><rect x="4.5" y="10" width="15" height="11" rx="2"/>';
+    return function unlock() {
       const ready = tracks.some((t) => t.src);
-      $('#trackHint').textContent = ready ? 'Tap a sleeve and enjoy.' : 'The songs will appear here soon.';
-      rows.forEach((r, i) => {
-        r.li.classList.remove('locked');
-        r.btn.disabled = !playable(i);
-        if (animate) {
-          r.li.style.animationDelay = `${0.3 + i * 0.1}s`;
-          r.li.classList.add('unlock-pop');
-        }
-      });
-      if (!ready) return;
-      paintWaves(player);
-      player.hidden = false;
-      if (animate) player.classList.add('enter');
-      select(step(-1, 1), false);
-      tracks.forEach((t, i) => { loadCover(i); if (t.src) load(i).catch(() => {}); });
+      $('#trackHint').textContent = ready ? 'Tap a cover to play.' : 'The songs will appear here soon.';
+      tracks.forEach((t, i) => { if (t.src) load(i).catch(() => {}); });
     };
   }
 
