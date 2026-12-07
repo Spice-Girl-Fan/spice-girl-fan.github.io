@@ -351,7 +351,9 @@
     const list = $('#tracklist');
     const player = $('#player');
     const ui = {
-      num: $('#npNum'), title: $('#npTitle'), artist: $('#npArtist'),
+      vinyl: $('#vinyl'), disc: $('#disc'), sleeve: $('#sleeve'), sWaves: $('#sleeveWaves'),
+      sNum: $('#slvNum'), sTitle: $('#slvTitle'), sArtist: $('#slvArtist'), rNum: $('#recNum'), deckTip: $('#deckTip'),
+      title: $('#npTitle'), artist: $('#npArtist'),
       seek: $('#seek'), fill: $('#seekFill'), knob: $('#seekKnob'), tip: $('#seekTip'),
       cur: $('#tCur'), left: $('#tLeft'),
       play: $('#bPlay'), prev: $('#bPrev'), next: $('#bNext'), back: $('#bBack'), fwd: $('#bFwd'),
@@ -363,6 +365,38 @@
     let cur = -1;
     let dragging = false;
     let raf = 0;
+    let started = false; // the record is out of its sleeve once the current song has started
+
+    /* --- the record: slides out, spins up when playing, slows to a stop on pause --- */
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const spin = ui.disc.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 1800, iterations: Infinity });
+    spin.pause();
+    let rampRaf = 0;
+    function spinTo(target) {
+      cancelAnimationFrame(rampRaf);
+      if (still) return;
+      if (target > 0 && spin.playState !== 'running') { spin.playbackRate = Math.max(spin.playbackRate, 0.05); spin.play(); }
+      const from = spin.playState === 'running' ? spin.playbackRate : 0;
+      const t0 = performance.now();
+      const ms = target > 0 ? 700 : 1100;
+      const tick = (now) => {
+        const k = Math.min(1, (now - t0) / ms);
+        const e = 1 - Math.pow(1 - k, 2);
+        spin.playbackRate = Math.max(0.0001, from + (target - from) * e);
+        if (k < 1) rampRaf = requestAnimationFrame(tick);
+        else if (target === 0) spin.pause();
+      };
+      rampRaf = requestAnimationFrame(tick);
+    }
+    let outTimer = 0;
+    let inAt = 0;
+    function setOut(on) {
+      clearTimeout(outTimer);
+      if (on === ui.vinyl.classList.contains('out')) return;
+      if (!on) { ui.vinyl.classList.remove('out'); inAt = performance.now(); return; }
+      // Let a record that just went back in finish sliding before the next one comes out.
+      outTimer = setTimeout(() => ui.vinyl.classList.add('out'), Math.max(0, 650 - (performance.now() - inAt)));
+    }
 
     const rows = tracks.map((t, i) => {
       const li = document.createElement('li');
@@ -408,9 +442,14 @@
       ui.seek.setAttribute('aria-valuenow', String(Math.round(r * 100)));
       ui.seek.setAttribute('aria-valuetext', `${fmt(t)} of ${fmt(d)}`);
     }
+    let wasPlaying = false;
     function paintState() {
       const playing = !audio.paused && !audio.ended;
       player.classList.toggle('is-playing', playing);
+      ui.vinyl.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+      setOut(started);
+      if (playing !== wasPlaying) { spinTo(playing ? 1 : 0); wasPlaying = playing; }
+      if (started) ui.deckTip.classList.add('gone');
       document.body.classList.toggle('music-on', playing);
       ui.play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
       rows.forEach((r, i) => {
@@ -421,9 +460,26 @@
       ui.next.disabled = step(cur, 1) < 0;
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
     }
-    function paintMeta() {
+    const THEMES = ['t-cream', 't-navy', 't-gold'];
+    function paintMeta(animate) {
       const t = tracks[cur];
-      ui.num.textContent = String(cur + 1).padStart(2, '0');
+      const num = String(cur + 1).padStart(2, '0');
+      const theme = THEMES[cur % THEMES.length];
+      const paintSleeve = () => {
+        ui.sleeve.classList.remove(...THEMES);
+        ui.sleeve.classList.add(theme);
+        ui.sWaves.innerHTML = waveSVG(theme === 't-navy' ? 'bg' : 'card');
+        ui.sNum.textContent = num;
+        ui.rNum.textContent = num;
+        ui.sTitle.textContent = t.title;
+        ui.sArtist.textContent = t.note || '';
+      };
+      if (animate) {
+        ui.sleeve.classList.remove('swap');
+        void ui.sleeve.offsetWidth;
+        ui.sleeve.classList.add('swap');
+        setTimeout(() => { if (tracks[cur] === t) paintSleeve(); }, 190);
+      } else paintSleeve();
       ui.title.textContent = t.title;
       ui.artist.textContent = t.note || '';
       if ('mediaSession' in navigator && window.MediaMetadata) {
@@ -455,8 +511,10 @@
         return;
       }
       audio.pause();
+      const swapping = cur >= 0;
       cur = i;
-      paintMeta();
+      started = false;
+      paintMeta(swapping);
       paintState();
       paintProgress(0);
       if (urls.has(i)) {
@@ -502,6 +560,7 @@
 
     /* --- events --- */
     ui.play.addEventListener('click', toggle);
+    ui.vinyl.addEventListener('click', toggle);
     ui.prev.addEventListener('click', prev);
     ui.next.addEventListener('click', next);
     ui.back.addEventListener('click', () => skip(-10, ui.back, 'nudge-back'));
@@ -510,13 +569,13 @@
       if (i === cur) toggle(); else select(i, true);
     }));
 
-    audio.addEventListener('play', () => { paintState(); if (!raf) loop(); syncPosition(); });
+    audio.addEventListener('play', () => { started = true; paintState(); if (!raf) loop(); syncPosition(); });
     audio.addEventListener('pause', paintState);
     audio.addEventListener('loadedmetadata', () => { paintProgress(); syncPosition(); });
     audio.addEventListener('ended', () => {
       const n = step(cur, 1);
       if (n >= 0) select(n, true);
-      else { audio.currentTime = 0; paintProgress(0); paintState(); }
+      else { audio.currentTime = 0; started = false; paintProgress(0); paintState(); }
     });
 
     // Drag or tap anywhere on the bar to move through the song.
