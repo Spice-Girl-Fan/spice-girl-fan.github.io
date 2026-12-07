@@ -588,6 +588,13 @@
       if (i === openRow) { audio.pause(); close(); } else select(i, true);
     }));
     ui.play.addEventListener('click', toggle);
+    // Keyboard on desktop: space plays/pauses, arrows skip 10 seconds.
+    document.addEventListener('keydown', (e) => {
+      if ($('#viewToday').hidden || e.target.closest('button, input, textarea, [role="slider"]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code === 'Space') { e.preventDefault(); toggle(); }
+      else if (e.key === 'ArrowRight' && audio.src) skip(10, ui.fwd, 'nudge-fwd');
+      else if (e.key === 'ArrowLeft' && audio.src) skip(-10, ui.back, 'nudge-back');
+    });
     ui.back.addEventListener('click', () => skip(-10, ui.back, 'nudge-back'));
     ui.fwd.addEventListener('click', () => skip(10, ui.fwd, 'nudge-fwd'));
 

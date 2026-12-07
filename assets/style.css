@@ -164,14 +164,18 @@ html.nokey .bg, body.is-error .bg, html.nokey #intro, html.nokey #app { display:
 .disc-row.open .unit { left: calc(var(--s) * -.56); }
 .stack.has-open .disc-row:not(.open) .unit { opacity: .45; filter: saturate(.6); }
 
-.cover { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; -webkit-tap-highlight-color: transparent;
+.cover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 1; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; -webkit-tap-highlight-color: transparent;
   transition: transform .25s var(--ease-out); }
 .cover:active { transform: scale(.97); }
+@media (hover: hover) {
+  .disc-row:not(.open) .unit:hover .record { transform: translateX(calc(var(--s) * .1)); }
+  .stack.has-open .disc-row:not(.open) .unit:hover { opacity: .8; filter: none; }
+}
 .cover:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 4px; }
 
 .record { position: absolute; left: calc(var(--s) * .03); top: calc(var(--s) * .03); width: calc(var(--s) * .94); height: calc(var(--s) * .94);
   border-radius: 50%; transform: translateX(0); transition: transform .85s var(--ease-out); box-shadow: 0 10px 26px rgba(0,0,0,.55); }
-.disc-row.open .record { transform: translateX(calc(var(--s) * .55)); transition-delay: .18s; }
+.disc-row.open .record { transform: translateX(calc(var(--s) * .4)); transition-delay: .18s; }
 .disc { position: absolute; inset: 0; border-radius: 50%; will-change: transform;
   background:
     radial-gradient(circle, transparent 0 31%, rgba(255,255,255,.05) 31.5% 32.5%, transparent 33% 48%, rgba(255,255,255,.04) 48.5% 49%, transparent 49.5% 70%, rgba(255,255,255,.04) 70.5% 71%, transparent 71.5%),
@@ -189,8 +193,8 @@ html.nokey .bg, body.is-error .bg, html.nokey #intro, html.nokey #app { display:
   -webkit-mask: radial-gradient(circle, transparent 0 18.5%, #000 19%); mask: radial-gradient(circle, transparent 0 18.5%, #000 19%); }
 
 /* Sleeve: the real cover when there is one, otherwise a designed one */
-.sleeve { position: absolute; inset: 0; border-radius: 4px; overflow: hidden; container-type: inline-size;
-  display: flex; flex-direction: column; justify-content: center; text-align: left; padding: 0 11cqw;
+.sleeve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; box-sizing: border-box; border-radius: 4px; overflow: hidden; container-type: size;
+  display: flex; flex-direction: column; justify-content: center; text-align: left; padding: 0 11%;
   background: var(--cream); color: var(--ink);
   box-shadow: 0 16px 30px rgba(0,0,0,.5), 0 2px 4px rgba(0,0,0,.3); }
 .sleeve::after { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit;
@@ -212,7 +216,7 @@ html.nokey .bg, body.is-error .bg, html.nokey #intro, html.nokey #app { display:
 .sleeve.has-cover .s-cover { opacity: 1; }
 
 /* Controls beside the record */
-.panel { position: absolute; top: 50%; left: calc(var(--s) * .94 + 16px); right: 18px; z-index: 2; display: flex; flex-direction: column;
+.panel { position: absolute; top: 50%; left: calc(var(--s) * .81 + 16px); right: 18px; z-index: 2; display: flex; flex-direction: column;
   opacity: 0; transform: translate(40px, -50%); pointer-events: none; transition: opacity .35s, transform .35s var(--ease-out); }
 .disc-row.open .panel { opacity: 1; transform: translate(0, -50%); pointer-events: auto; transition: opacity .6s .45s, transform .8s .45s var(--ease-out); }
 .p-title { font-family: var(--serif); font-size: 19px; line-height: 1.15; color: var(--cream); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -368,3 +372,15 @@ body.music-on .tab[data-view="today"] .tab-icon svg { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Desktop: a wider stage for the records, covers stay fully on screen */
+@media (min-width: 760px) {
+  .stack { --s: 230px; width: min(780px, calc(100vw - 48px)); left: 50%; transform: translateX(-50%); margin: 0; padding: 26px 0 30px; gap: 40px; }
+  .disc-row.open .unit { left: 28px; }
+  .panel { left: calc(28px + var(--s) * 1.37 + 36px); right: 28px; max-width: 340px; }
+  .p-title { font-size: 24px; }
+  .p-artist { font-size: 11px; }
+  .times { font-size: 11px; }
+  .controls { margin-top: 18px; }
+}
+
